@@ -202,6 +202,18 @@ class ETMTicketPurchaseRequest(BaseModel):
     passengers: int = Field(default=1, ge=1, le=20)
     device_id: str = Field(default="ETM-DEVICE", min_length=1, max_length=64)
 
+class ETMStopModeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    vehicle_id: str = Field(min_length=1, max_length=32)
+    mode: Literal["AUTO", "MANUAL"]
+
+
+class ETMAdvanceStopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    vehicle_id: str = Field(min_length=1, max_length=32)
+    device_id: str = Field(default="ETM-DEVICE", min_length=1, max_length=64)
+
+
 class ETMContextBus(BaseModel):
     vehicleId: str
     routeId: str
@@ -213,6 +225,7 @@ class ETMContextBus(BaseModel):
     tripId: str
     occupancy: int
     capacity: int
+    stopMode: Literal["AUTO", "MANUAL"] = "AUTO"
     stops: list[dict]
 
 class ETMContextResponse(BaseModel):

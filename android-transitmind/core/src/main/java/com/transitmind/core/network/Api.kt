@@ -15,8 +15,10 @@ data class AlertSubscriptionRequest(val stopId: String? = null, val routeId: Str
 data class AlertSubscriptionResponse(val accepted: Boolean, val subscription: Map<String, Any>?)
 data class AlertEventsResponse(val events: List<AlertEvent>)
 data class ETMStop(val stopId: String, val name: String, val sequence: Int)
-data class ETMBusContext(val vehicleId: String, val routeId: String, val routeName: String, val direction: Int, val currentStopId: String, val currentStopName: String, val stopSeq: Int, val tripId: String, val occupancy: Int, val capacity: Int, val stops: List<ETMStop>)
+data class ETMBusContext(val vehicleId: String, val routeId: String, val routeName: String, val direction: Int, val currentStopId: String, val currentStopName: String, val stopSeq: Int, val tripId: String, val occupancy: Int, val capacity: Int, val stopMode: String = "AUTO", val stops: List<ETMStop>)
 data class ETMContextResponse(val buses: List<ETMBusContext>)
+data class ETMStopModeRequest(val vehicle_id: String, val mode: String)
+data class ETMAdvanceStopRequest(val vehicle_id: String, val device_id: String = "ANDROID-ETM")
 data class ETMTicketPurchaseRequest(val vehicle_id: String, val to_stop_id: String, val fare_type: String, val passengers: Int, val device_id: String)
 data class ETMTicketReceipt(val accepted: Boolean, val ticketId: String, val eventId: String, val vehicleId: String, val routeId: String, val fromStopId: String, val fromStopName: String, val toStopId: String, val toStopName: String, val passengers: Int, val fareType: String, val farePerPassenger: Double, val totalFare: Double, val occupancy: Int, val capacity: Int, val issuedAt: String)
 
@@ -33,7 +35,17 @@ interface TransitMindApi {
     @POST("v1/alerts/subscriptions") suspend fun subscribe(@Body request: AlertSubscriptionRequest): AlertSubscriptionResponse
     @GET("v1/alerts/events") suspend fun alertEvents(@Query("limit") limit: Int = 50): AlertEventsResponse
     @GET("v1/etm/context") suspend fun etmContext(): ETMContextResponse
+    @POST("v1/etm/stop-mode") suspend fun setStopMode(@Body request: ETMStopModeRequest): Map<String, Any>
+    @POST("v1/etm/advance-stop") suspend fun advanceStop(@Body request: ETMAdvanceStopRequest): ETMBusContext
     @POST("v1/etm/tickets") suspend fun issueTicket(@Body request: ETMTicketPurchaseRequest): ETMTicketReceipt
 }
 
 data class EtaResponse(val busId: String, val stopId: String, val etaMin: Double, val source: String, val confidence: Double)
+
+fun Throwable.readableHttpError(fallback: String): String {
+    if (this is retrofit2.HttpException) {
+        val body = runCatching { response()?.errorBody()?.string() }.getOrNull().orEmpty()
+        if (body.isNotBlank()) return "${code()} • $body"
+    }
+    return message ?: fallback
+}

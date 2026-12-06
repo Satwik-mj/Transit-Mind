@@ -24,6 +24,11 @@ android {
         jvmTarget = "17"
     }
     buildFeatures { compose = true; buildConfig = true }
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
     flavorDimensions += "backend"
     productFlavors {
         create("fake") { dimension = "backend"; buildConfigField("Boolean", "FAKE_DATA", "true") }

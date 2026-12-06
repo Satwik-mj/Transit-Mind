@@ -62,6 +62,71 @@ fun ETMScreen(api: TransitMindApi) {
                 Text("Current boarding stop: ${b.currentStopName} (${b.currentStopId})")
                 LinearProgressIndicator(progress = { (b.occupancy.toFloat() / b.capacity).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                 Text("Occupancy ${b.occupancy}/${b.capacity} • ${directionName(b)}", style = MaterialTheme.typography.labelLarge)
+                Text("Platform switching mode", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = b.stopMode != "MANUAL",
+                        onClick = {
+                            if (busy) return@FilterChip
+                            busy = true
+                            scope.launch {
+                                runCatching {
+                                    api.setStopMode(ETMStopModeRequest(b.vehicleId, "AUTO"))
+                                    buses = api.etmContext().buses
+                                }.onSuccess {
+                                    status = "Switched ${b.vehicleId} to Auto (Time) stop progression."
+                                }.onFailure {
+                                    status = "Mode change failed: ${it.message ?: "error"}"
+                                }
+                                busy = false
+                            }
+                        },
+                        label = { Text("Auto (Time)") },
+                    )
+                    FilterChip(
+                        selected = b.stopMode == "MANUAL",
+                        onClick = {
+                            if (busy) return@FilterChip
+                            busy = true
+                            scope.launch {
+                                runCatching {
+                                    api.setStopMode(ETMStopModeRequest(b.vehicleId, "MANUAL"))
+                                    buses = api.etmContext().buses
+                                }.onSuccess {
+                                    status = "Switched ${b.vehicleId} to Manual (Forward only) mode."
+                                }.onFailure {
+                                    status = "Mode change failed: ${it.message ?: "error"}"
+                                }
+                                busy = false
+                            }
+                        },
+                        label = { Text("Manual (Forward)") },
+                    )
+                }
+                if (b.stopMode == "MANUAL") {
+                    val nextStop = forwardStops.firstOrNull()
+                    OutlinedButton(
+                        onClick = {
+                            busy = true
+                            scope.launch {
+                                runCatching {
+                                    val updated = api.advanceStop(ETMAdvanceStopRequest(b.vehicleId, "ANDROID-ETM"))
+                                    buses = api.etmContext().buses
+                                    updated
+                                }.onSuccess { updated ->
+                                    status = "Moved ${updated.vehicleId} forward to ${updated.currentStopName} (${updated.currentStopId})."
+                                }.onFailure {
+                                    status = "Cannot advance stop: ${it.readableHttpError("at terminal stop")}"
+                                }
+                                busy = false
+                            }
+                        },
+                        enabled = !busy && nextStop != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (nextStop != null) "Next Stop → ${nextStop.name} (${nextStop.stopId})" else "At terminal stop (no forward stops)")
+                    }
+                }
             }
         } }
         Card { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

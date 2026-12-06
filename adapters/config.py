@@ -13,5 +13,9 @@ class Settings(BaseSettings):
     timestamp_skew_seconds: int = 300
     history_path: str = "simulator/data/history.csv"
     forecast_blend_live: float = 0.30
+    api_port: int = 8000
+    mdns_enabled: bool = True
+    mdns_service_type: str = "_transitmind._tcp.local."
+    mdns_service_name: str = "TransitMind API"
 
 settings = Settings()

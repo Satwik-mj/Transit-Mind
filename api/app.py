@@ -5,6 +5,8 @@ import hashlib
 import hmac
 import json
 import math
+import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from typing import Any
 import uuid
@@ -14,6 +16,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse, HTMLResponse
 
 from adapters.config import settings
+from adapters.mdns import MdnsAdvertiser
 from adapters.redis import RedisAdapter
 from api.schemas import *
 from domain.capacity import CrowdThresholds, Vehicle, LABELS, classify_crowd
@@ -26,7 +29,43 @@ from domain.forecast import HistoricalBaselineForecaster
 from domain.eta import estimate_eta_minutes
 from persistence.repository import EventRepository
 
-app = FastAPI(title="TransitMind API", version="1.1.0", openapi_url="/v1/openapi.json")
+MDNS_ADVERTISER: MdnsAdvertiser | None = None
+
+
+def startup():
+    global HISTORY
+    redis.connect()
+    try:
+        from pathlib import Path
+        path = Path(settings.history_path)
+        if path.exists():
+            HISTORY = HistoryStore.from_csv(path)
+    except Exception:
+        HISTORY = None
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global MDNS_ADVERTISER
+    startup()
+    if settings.mdns_enabled:
+        port = int(os.getenv("PORT", str(settings.api_port)))
+        MDNS_ADVERTISER = MdnsAdvertiser(
+            service_type=settings.mdns_service_type,
+            service_name=settings.mdns_service_name,
+            port=port,
+            properties={"version": "1.1.0"},
+        )
+        await MDNS_ADVERTISER.start()
+    try:
+        yield
+    finally:
+        if MDNS_ADVERTISER is not None:
+            await MDNS_ADVERTISER.stop()
+            MDNS_ADVERTISER = None
+
+
+app = FastAPI(title="TransitMind API", version="1.1.0", openapi_url="/v1/openapi.json", lifespan=lifespan)
 redis = RedisAdapter(settings.redis_url)
 THRESHOLDS = CrowdThresholds(settings.crowd_low_max, settings.crowd_medium_max, settings.crowd_high_max)
 STATE = IngestState(EntityRegistry.demo())
@@ -37,6 +76,7 @@ DEVICE_TOKENS: dict[str, str] = {}
 ALERT_HISTORY: list[AlertEvent] = []
 HISTORY: HistoryStore | None = None
 ETM_LOCK = threading.RLock()
+ETM_STOP_MODES: dict[str, str] = {}
 
 _DEMO_STOP_ROWS = [
     ("Maidan",22.5577,88.3450),("Esplanade",22.5646,88.3514),("Park Street",22.5528,88.3526),("Rabindra Sadan",22.5448,88.3469),("Netaji Bhavan",22.5377,88.3427),("Jatin Das Park",22.5245,88.3432),("Kalighat",22.5187,88.3426),("Tollygunge",22.4982,88.3500),
@@ -81,17 +121,7 @@ async def publish(message: dict[str, Any]):
         EVENT_QUEUES.discard(q)
 
 
-@app.on_event("startup")
-def startup():
-    global HISTORY
-    redis.connect()
-    try:
-        from pathlib import Path
-        path = Path(settings.history_path)
-        if path.exists():
-            HISTORY = HistoryStore.from_csv(path)
-    except Exception:
-        HISTORY = None
+# startup/shutdown managed by FastAPI lifespan above
 
 
 
@@ -108,21 +138,150 @@ def etm_desktop():
     return HTMLResponse(ETM_DESKTOP_HTML)
 
 
+def _sign_etm_event(event: ETMEvent) -> None:
+    if settings.api_key:
+        unsigned = event.model_dump(mode="json")
+        raw = json.dumps({k: v for k, v in unsigned.items() if k != "signature"}, sort_keys=True, default=str).encode()
+        event.signature = hmac.new(settings.api_key.encode(), raw, hashlib.sha256).hexdigest()
+    elif settings.environment != "development":
+        raise HTTPException(503, "ETM ticket signing is not configured for this environment")
+
+
+def _build_etm_context_bus(vehicle_id: str) -> ETMContextBus:
+    route_id = VEHICLE_ROUTES[vehicle_id]
+    latest = STATE.latest_etm[vehicle_id]
+    direction = STATE.bus_directions.get(vehicle_id, latest.direction)
+    route_path = ROUTES[route_id] if direction == 1 else list(reversed(ROUTES[route_id]))
+    stops = [{"stopId": sid, "name": DEMO_STOPS[sid]["name"], "sequence": i + 1} for i, sid in enumerate(route_path)]
+    return ETMContextBus(
+        vehicleId=vehicle_id,
+        routeId=route_id,
+        routeName=ROUTE_NAMES[route_id],
+        direction=direction,
+        currentStopId=latest.stop_id,
+        currentStopName=DEMO_STOPS[latest.stop_id]["name"],
+        stopSeq=latest.stop_seq,
+        tripId=latest.trip_id,
+        occupancy=STATE.tracker_for(vehicle_id).occupancy,
+        capacity=STATE.tracker_for(vehicle_id).vehicle.maximum_capacity,
+        stopMode=ETM_STOP_MODES.get(vehicle_id, "AUTO"),
+        stops=stops,
+    )
+
+
 @app.get("/v1/etm/context", response_model=ETMContextResponse, dependencies=[Depends(auth)])
 def etm_context():
     buses = []
-    for vehicle_id, route_id in VEHICLE_ROUTES.items():
+    for vehicle_id in VEHICLE_ROUTES:
         if vehicle_id not in STATE.trackers or vehicle_id not in STATE.latest_etm:
             continue
-        latest = STATE.latest_etm[vehicle_id]
-        direction = STATE.bus_directions.get(vehicle_id, latest.direction)
-        route_path = ROUTES[route_id] if direction == 1 else list(reversed(ROUTES[route_id]))
-        stops = [{"stopId": sid, "name": DEMO_STOPS[sid]["name"], "sequence": i + 1} for i, sid in enumerate(route_path)]
-        buses.append(ETMContextBus(vehicleId=vehicle_id, routeId=route_id, routeName=ROUTE_NAMES[route_id],
-            direction=direction, currentStopId=latest.stop_id, currentStopName=DEMO_STOPS[latest.stop_id]["name"],
-            stopSeq=latest.stop_seq, tripId=latest.trip_id, occupancy=STATE.tracker_for(vehicle_id).occupancy,
-            capacity=STATE.tracker_for(vehicle_id).vehicle.maximum_capacity, stops=stops))
+        buses.append(_build_etm_context_bus(vehicle_id))
     return ETMContextResponse(buses=buses)
+
+
+@app.post("/v1/etm/stop-mode", response_model=dict, dependencies=[Depends(auth)])
+def set_etm_stop_mode(req: ETMStopModeRequest):
+    if req.vehicle_id not in VEHICLE_ROUTES:
+        raise HTTPException(404, "unknown vehicle")
+    with ETM_LOCK:
+        ETM_STOP_MODES[req.vehicle_id] = req.mode
+        if req.mode == "MANUAL" and req.vehicle_id in STATE.latest_etm:
+            latest = STATE.latest_etm[req.vehicle_id]
+            stop_info = DEMO_STOPS.get(latest.stop_id)
+            if stop_info:
+                now = datetime.now(timezone.utc)
+                STATE.gps[req.vehicle_id] = GPSIngest(
+                    event_id=str(uuid.uuid4()),
+                    vehicle_id=req.vehicle_id,
+                    route_id=VEHICLE_ROUTES[req.vehicle_id],
+                    direction=latest.direction,
+                    ts=now,
+                    lat=stop_info["lat"],
+                    lon=stop_info["lon"],
+                    speed_kph=0.0,
+                    signature="DEV",
+                )
+    return {"vehicleId": req.vehicle_id, "stopMode": req.mode}
+
+
+@app.post("/v1/etm/advance-stop", response_model=ETMContextBus, dependencies=[Depends(auth)])
+def advance_etm_stop(req: ETMAdvanceStopRequest):
+    with ETM_LOCK:
+        route_id = VEHICLE_ROUTES.get(req.vehicle_id)
+        latest = STATE.latest_etm.get(req.vehicle_id)
+        if not route_id or not latest:
+            raise HTTPException(409, "bus has not reported a current ETM stop yet")
+        if ETM_STOP_MODES.get(req.vehicle_id, "AUTO") != "MANUAL":
+            raise HTTPException(409, "bus is in AUTO mode; switch to MANUAL mode first")
+        direction = latest.direction
+        path = ROUTES[route_id] if direction == 1 else list(reversed(ROUTES[route_id]))
+        if latest.stop_id not in path:
+            raise HTTPException(422, "current stop is not on this bus route")
+        current_index = path.index(latest.stop_id)
+        if current_index + 1 >= len(path):
+            raise HTTPException(422, "already_at_terminal_stop")
+        next_stop_id = path[current_index + 1]
+        next_seq = current_index + 2
+        now = datetime.now(timezone.utc)
+        stop_info = DEMO_STOPS.get(next_stop_id)
+        event = ETMEvent(
+            event_id=str(uuid.uuid4()),
+            device_id=req.device_id,
+            vehicle_id=req.vehicle_id,
+            route_id=route_id,
+            trip_id=latest.trip_id,
+            stop_id=next_stop_id,
+            stop_seq=next_seq,
+            direction=direction,
+            ts=now,
+            ticket_mode="OD",
+            boardings=0,
+            alightings=None,
+            tickets=[],
+            lat=stop_info["lat"] if stop_info else None,
+            lon=stop_info["lon"] if stop_info else None,
+            device_battery=None,
+            sent_at=now,
+            signature="DEV",
+        )
+        _sign_etm_event(event)
+        try:
+            reading = apply_etm(STATE, event)
+        except (ValueError, InvalidReading, OverCapacity, DuplicateTransaction) as exc:
+            reject(event.event_id, req.vehicle_id, str(exc))
+            raise HTTPException(422, str(exc))
+        STATE.bus_directions[req.vehicle_id] = direction
+        if stop_info:
+            gps_event = GPSIngest(
+                event_id=str(uuid.uuid4()),
+                vehicle_id=req.vehicle_id,
+                route_id=route_id,
+                direction=direction,
+                ts=now,
+                lat=stop_info["lat"],
+                lon=stop_info["lon"],
+                speed_kph=0.0,
+                signature="DEV",
+            )
+            STATE.gps[req.vehicle_id] = gps_event
+            _schedule_publish({"type": "gps", **gps_event.model_dump(mode="json")})
+        tracker = STATE.tracker_for(req.vehicle_id)
+        pct = reading.occupancy / tracker.vehicle.maximum_capacity * 100
+        level = classify_crowd(reading.occupancy, tracker.vehicle.maximum_capacity, THRESHOLDS)
+        REPOSITORY.save_etm(event, reading, level.value, tracker.vehicle.maximum_capacity)
+        _schedule_publish({
+            "type": "occupancy",
+            "busId": req.vehicle_id,
+            "stopId": next_stop_id,
+            "occupancy": reading.occupancy,
+            "capacity": tracker.vehicle.maximum_capacity,
+            "crowdPct": pct,
+            "crowdLevel": level.value,
+            "timestamp": now.isoformat(),
+            "alightingSource": reading.alighting_source,
+            "alightingConfidence": reading.alighting_confidence,
+        })
+        return _build_etm_context_bus(req.vehicle_id)
 
 
 @app.post("/v1/etm/tickets", response_model=ETMTicketReceipt, dependencies=[Depends(auth)])
@@ -154,12 +313,7 @@ def issue_etm_ticket(req: ETMTicketPurchaseRequest):
                 fare_type=req.fare_type, passengers=req.passengers)], lat=None, lon=None, device_battery=None,
             sent_at=now, signature="DEV")
         # Ticket issuance is server-signed and enters the exact same OD ledger as simulator events.
-        if settings.api_key:
-            unsigned = event.model_dump(mode="json")
-            raw = json.dumps({k: v for k, v in unsigned.items() if k != "signature"}, sort_keys=True, default=str).encode()
-            event.signature = hmac.new(settings.api_key.encode(), raw, hashlib.sha256).hexdigest()
-        elif settings.environment != "development":
-            raise HTTPException(503, "ETM ticket signing is not configured for this environment")
+        _sign_etm_event(event)
         try:
             reading = apply_etm(STATE, event)
         except (ValueError, InvalidReading, OverCapacity, DuplicateTransaction) as exc:
@@ -193,6 +347,22 @@ def ingest_etm(event: ETMEvent):
         raise HTTPException(401, "invalid HMAC signature")
     try:
         with ETM_LOCK:
+            if ETM_STOP_MODES.get(event.vehicle_id, "AUTO") == "MANUAL" and event.device_id.startswith("SIM-"):
+                latest = STATE.latest_etm.get(event.vehicle_id)
+                tracker = STATE.tracker_for(event.vehicle_id)
+                pct = tracker.occupancy / tracker.vehicle.maximum_capacity * 100
+                level = classify_crowd(tracker.occupancy, tracker.vehicle.maximum_capacity, THRESHOLDS)
+                return IngestAccepted(
+                    accepted=True,
+                    event_id=event.event_id,
+                    occupancy=tracker.occupancy,
+                    boardings=0,
+                    alightings=0,
+                    currentStop=latest.stop_id if latest else event.stop_id,
+                    crowdPct=round(pct, 1),
+                    crowdLevel=level.value,
+                    freshness="FRESH",
+                )
             reading = apply_etm(STATE, event)
             STATE.bus_directions[event.vehicle_id] = event.direction
     except DuplicateTransaction:
@@ -244,6 +414,8 @@ def ingest_gps(event: GPSIngest):
     if errors:
         reject(event.event_id, event.vehicle_id, ";".join(sorted(set(errors))))
         raise HTTPException(422, ";".join(sorted(set(errors))))
+    if ETM_STOP_MODES.get(event.vehicle_id, "AUTO") == "MANUAL":
+        return IngestAccepted(accepted=True, event_id=event.event_id, freshness="FRESH")
     previous_gps = STATE.gps.get(event.vehicle_id)
     if previous_gps and event.ts <= previous_gps.ts:
         reject(event.event_id, event.vehicle_id, "gps_timestamp_out_of_order")
@@ -270,6 +442,8 @@ def ingest_trip(event: TripLifecycle):
     if errors:
         reject(event.event_id, event.vehicle_id, ";".join(sorted(set(errors))))
         raise HTTPException(422, ";".join(sorted(set(errors))))
+    if ETM_STOP_MODES.get(event.vehicle_id, "AUTO") == "MANUAL":
+        return IngestAccepted(accepted=True, event_id=event.event_id, freshness="FRESH")
     STATE.bus_directions[event.vehicle_id] = event.direction
     if event.event_type == "STARTED" and event.capacity:
         # The simulator's configured capacity is authoritative at trip start.

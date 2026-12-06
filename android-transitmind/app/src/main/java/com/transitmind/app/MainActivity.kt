@@ -19,6 +19,8 @@ import com.transitmind.core.di.CoreFactory
 import com.transitmind.core.model.Bus
 import com.transitmind.core.model.Stop
 import com.transitmind.core.model.stopLabel
+import com.transitmind.core.network.BackendEndpointStore
+import com.transitmind.core.network.MdnsDiscoveryManager
 import com.transitmind.core.repository.TransitRepository
 import com.transitmind.feature.alerts.AlertsScreen
 import com.transitmind.feature.journey.JourneyScreen
@@ -30,6 +32,9 @@ import com.google.firebase.messaging.FirebaseMessaging
 
 class MainActivity: ComponentActivity() {
     private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
+    private var mdnsDiscovery: MdnsDiscoveryManager? = null
+    private lateinit var endpointStore: BackendEndpointStore
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val permissions = mutableListOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
@@ -37,7 +42,11 @@ class MainActivity: ComponentActivity() {
             permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         locationPermission.launch(permissions.toTypedArray())
-        val base=CoreFactory.repository(this,BuildConfig.FAKE_DATA, BuildConfig.API_BASE_URL)
+        endpointStore = BackendEndpointStore(this, BuildConfig.API_BASE_URL)
+        if (!BuildConfig.FAKE_DATA) {
+            mdnsDiscovery = MdnsDiscoveryManager(this, endpointStore)
+        }
+        val base = CoreFactory.repository(this, BuildConfig.FAKE_DATA, BuildConfig.API_BASE_URL, BuildConfig.API_KEY, endpointStore)
         val repo = if (BuildConfig.FAKE_DATA) base else com.transitmind.core.repository.CachedTransitRepository(base, CoreFactory.db(this).cacheDao())
         val prefs = AlertPreferences(this)
         if (!BuildConfig.FAKE_DATA) {
@@ -50,13 +59,29 @@ class MainActivity: ComponentActivity() {
                 }
             }
         }
-        val api = CoreFactory.api(BuildConfig.API_BASE_URL, BuildConfig.API_KEY)
-        setContent { TransitMindApp(repo, prefs, api) }
+        val api = CoreFactory.api(BuildConfig.API_BASE_URL, BuildConfig.API_KEY, endpointStore)
+        setContent { TransitMindApp(repo, prefs, api, if (BuildConfig.FAKE_DATA) null else endpointStore) { mdnsDiscovery?.restart() } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        mdnsDiscovery?.start()
+    }
+
+    override fun onStop() {
+        mdnsDiscovery?.stop()
+        super.onStop()
     }
 }
 
 @Composable
-private fun TransitMindApp(repo:TransitRepository, prefs:AlertPreferences, api:com.transitmind.core.network.TransitMindApi) {
+private fun TransitMindApp(
+    repo: TransitRepository,
+    prefs: AlertPreferences,
+    api: com.transitmind.core.network.TransitMindApi,
+    endpointStore: BackendEndpointStore?,
+    onRescanMdns: () -> Unit,
+) {
     val nav=rememberNavController(); var selectedBus by remember { mutableStateOf<Bus?>(null) }
     // Stop list loaded once; Journey and the bus dialog use it to show "Name (CODE)".
     var stops by remember { mutableStateOf<List<Stop>>(emptyList()) }
@@ -74,7 +99,7 @@ private fun TransitMindApp(repo:TransitRepository, prefs:AlertPreferences, api:c
             composable("journey") { JourneyScreen(repo,stops){selectedBus=it} }
             composable("etm") { ETMScreen(api) }
             composable("alerts") { AlertsScreen(repo, prefs) }
-            composable("settings") { SettingsScreen() }
+            composable("settings") { SettingsScreen(endpointStore, onRescanMdns) }
         }
     }
     selectedBus?.let { b -> BusDetailDialog(repo,b,stopNames,onDismiss={selectedBus=null}) }
