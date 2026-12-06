@@ -1,0 +1,1 @@
+Legacy /ticketing/events and /journeys/live endpoints from Stage 0 are intentionally not exposed in the new /v1 contract. The simulator should be migrated in Stage 2 to /v1/ingest/etm-events.

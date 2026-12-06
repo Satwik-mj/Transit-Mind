@@ -1,0 +1,122 @@
+openapi: 3.1.0
+info:
+  title: TransitMind API
+  version: 1.0.0
+  description: Versioned foundation contract for ETM ingestion and commuter APIs.
+servers:
+  - url: http://localhost:8000
+paths:
+  /v1/health:
+    get:
+      responses:
+        '200':
+          description: Health status
+  /v1/ingest/etm-events:
+    post:
+      security: [{ApiKeyAuth: []}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: '#/components/schemas/ETMEvent'}}}
+      responses: {'200': {description: Accepted}, '401': {description: Unauthorized}, '422': {description: Invalid event}}
+  /v1/ingest/gps:
+    post:
+      security: [{ApiKeyAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/GPSIngest'}}}}
+      responses: {'200': {description: Accepted}}
+  /v1/ingest/trip-lifecycle:
+    post:
+      security: [{ApiKeyAuth: []}]
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TripLifecycle'}}}}
+      responses: {'200': {description: Accepted}}
+  /v1/stops/nearby:
+    get:
+      parameters:
+        - {name: lat, in: query, required: true, schema: {type: number}}
+        - {name: lon, in: query, required: true, schema: {type: number}}
+        - {name: radius_m, in: query, required: false, schema: {type: integer, default: 1000}}
+      responses: {'200': {description: Nearby stops}}
+  /v1/routes/{route_id}/buses:
+    get:
+      parameters: [{name: route_id, in: path, required: true, schema: {type: string}}]
+      responses: {'200': {description: Route buses}}
+  /v1/buses/{bus_id}:
+    get:
+      parameters: [{name: bus_id, in: path, required: true, schema: {type: string}}]
+      responses: {'200': {description: Bus detail}}
+  /v1/buses/{bus_id}/forecast:
+    get:
+      parameters:
+        - {name: bus_id, in: path, required: true, schema: {type: string}}
+        - {name: stop_id, in: query, required: true, schema: {type: string}}
+      responses: {'200': {description: Forecast}}
+  /v1/journeys/search:
+    post:
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/JourneySearchRequest'}}}}
+      responses: {'200': {description: Journey results}}
+  /v1/stops/{stop_id}/typical-crowd:
+    get:
+      parameters: [{name: stop_id, in: path, required: true, schema: {type: string}}]
+      responses: {'200': {description: Typical crowd}}
+  /v1/feedback/crowd-report:
+    post:
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/CrowdReportRequest'}}}}
+      responses: {'200': {description: Accepted}}
+  /v1/alerts/subscriptions:
+    post:
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AlertSubscriptionRequest'}}}}
+      responses: {'200': {description: Accepted}}
+  /v1/stream:
+    get:
+      responses: {'200': {description: Stream status}}
+components:
+  securitySchemes:
+    ApiKeyAuth: {type: apiKey, in: header, name: X-API-Key}
+  schemas:
+    ETMTicket:
+      type: object
+      required: [ticket_hash, fare_type, passengers]
+      properties:
+        ticket_hash: {type: string}
+        to_stop_id: {type: [string, 'null']}
+        fare_type: {type: string, enum: [FULL, HALF, PASS, ZERO_FARE]}
+        passengers: {type: integer, minimum: 1}
+    ETMEvent:
+      type: object
+      required: [event_id, device_id, vehicle_id, route_id, trip_id, stop_id, stop_seq, ts, ticket_mode, boardings, sent_at, signature]
+      properties:
+        event_id: {type: string}
+        device_id: {type: string}
+        vehicle_id: {type: string}
+        route_id: {type: string}
+        trip_id: {type: string}
+        stop_id: {type: string}
+        stop_seq: {type: integer, minimum: 0}
+        ts: {type: string, format: date-time}
+        ticket_mode: {type: string, enum: [OD, TAP_IN, TAP_IN_OUT]}
+        boardings: {type: integer, minimum: 0}
+        alightings: {type: [integer, 'null'], minimum: 0}
+        tickets: {type: array, items: {$ref: '#/components/schemas/ETMTicket'}}
+        lat: {type: [number, 'null']}
+        lon: {type: [number, 'null']}
+        device_battery: {type: [integer, 'null'], minimum: 0, maximum: 100}
+        sent_at: {type: string, format: date-time}
+        signature: {type: string}
+    GPSIngest: {type: object, required: [event_id, vehicle_id, ts, lat, lon, speed_kph, signature]}
+    TripLifecycle: {type: object, required: [event_id, vehicle_id, trip_id, event_type, ts, signature]}
+    JourneySearchRequest:
+      type: object
+      required: [originStopId, destinationStopId]
+      properties:
+        originStopId: {type: string}
+        destinationStopId: {type: string}
+        preference: {type: string, enum: [MAX_COMFORT, BALANCED, FASTEST]}
+    CrowdReportRequest:
+      type: object
+      required: [busId, stopId, actualLevel, reportedAt]
+    AlertSubscriptionRequest:
+      type: object
+      properties:
+        stopId: {type: [string, 'null']}
+        routeId: {type: [string, 'null']}
+        crowdThreshold: {type: string, enum: [LOW, MEDIUM, HIGH, FULL]}
+        enabled: {type: boolean}

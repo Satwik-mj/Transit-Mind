@@ -1,0 +1,27 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.pytest_cache/
+*.egg-info/
+.DS_Store
+
+# Runtime-generated simulator outputs (keep the supplied synthetic history CSV).
+simulator/data/ground_truth.csv
+simulator/data/events.jsonl
+simulator/data/faults.json
+simulator/data/history.parquet
+
+# Android Studio / Gradle local state.
+.gradle/
+.idea/
+.kotlin/
+.cxx/
+**/build/
+local.properties
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.iml

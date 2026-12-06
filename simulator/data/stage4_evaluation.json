@@ -1,0 +1,8 @@
+{
+  "train_rows": 13824,
+  "test_rows": 3456,
+  "occupancy_mae": 2.01,
+  "crowd_within_one_level_pct": 99.51,
+  "eta_mae_minutes": 0.314,
+  "baseline": "historical stop x hour x day_type mean"
+}
