@@ -25,11 +25,11 @@ class ApiTransitRepository(private val api: TransitMindApi): TransitRepository {
         return routes.flatMap { routeId ->
             val path = runCatching { api.routeStops(routeId).stops }.getOrDefault(emptyList())
             val targetIndex = path.indexOfFirst { it.id == stopId }
-            if (targetIndex >= 0) runCatching { api.routeBuses(routeId).buses }.getOrDefault(emptyList()).filter { bus ->
+            if (targetIndex >= 0) runCatching { api.routeBuses(routeId, stopId).buses }.getOrDefault(emptyList()).filter { bus ->
                 val currentIndex = path.indexOfFirst { it.id == bus.currentStop }
                 currentIndex >= 0 && currentIndex <= targetIndex
             } else emptyList()
-        }.distinctBy { it.id }
+        }.distinctBy { it.id }.sortedBy { it.etaMin }
     }
     override suspend fun routeStops(routeId: String) = api.routeStops(routeId).stops
     override suspend fun bus(busId: String) = api.bus(busId)

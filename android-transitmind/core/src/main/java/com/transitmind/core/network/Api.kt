@@ -31,7 +31,7 @@ data class AdminOverviewResponse(val activeBuses: Int, val totalBuses: Int, val 
 interface TransitMindApi {
     @GET("v1/stops/nearby") suspend fun nearby(@Query("lat") lat: Double, @Query("lon") lon: Double, @Query("radius_m") radiusM: Int = 20000): NearbyResponse
     @GET("v1/routes/{routeId}/stops") suspend fun routeStops(@Path("routeId") routeId: String): RouteStopsResponse
-    @GET("v1/routes/{routeId}/buses") suspend fun routeBuses(@Path("routeId") routeId: String): BusesResponse
+    @GET("v1/routes/{routeId}/buses") suspend fun routeBuses(@Path("routeId") routeId: String, @Query("stop_id") stopId: String? = null): BusesResponse
     @GET("v1/buses/{busId}") suspend fun bus(@Path("busId") busId: String): Bus
     @GET("v1/buses/{busId}/eta") suspend fun eta(@Path("busId") busId: String, @Query("stop_id") stopId: String): EtaResponse
     @GET("v1/buses/{busId}/forecast") suspend fun forecast(@Path("busId") busId: String, @Query("stop_id") stopId: String): ForecastResponse

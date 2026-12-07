@@ -532,8 +532,31 @@ def route_stops(route_id: str):
     }
 
 
+def _estimate_with_arrival(
+    route_stops: list[str],
+    current_index: int,
+    target_index: int,
+    gps: GPSIngest | None,
+    route_id: str,
+) -> tuple[float, datetime]:
+    now = datetime.now(timezone.utc)
+    eta = estimate_eta_minutes(
+        DEMO_STOPS,
+        route_stops,
+        current_index,
+        target_index,
+        gps.lat if gps else None,
+        gps.lon if gps else None,
+        gps.speed_kph if gps else None,
+        route_id,
+        when=now,
+        history=HISTORY,
+    )
+    return eta, now + timedelta(minutes=eta)
+
+
 @app.get("/v1/routes/{route_id}/buses", response_model=BusesResponse)
-def route_buses(route_id: str):
+def route_buses(route_id: str, stop_id: str | None = Query(default=None)):
     if route_id not in ROUTES:
         raise HTTPException(404, "route not found")
     buses = []
@@ -544,12 +567,16 @@ def route_buses(route_id: str):
             if live.direction == -1:
                 route_stops = list(reversed(route_stops))
             current_index = route_stops.index(live.currentStop) if live.currentStop in route_stops else 0
-            next_index = min(current_index + 1, len(route_stops) - 1)
+            if stop_id is not None and stop_id in route_stops:
+                target_index = route_stops.index(stop_id)
+                if target_index < current_index:
+                    continue
+            else:
+                target_index = min(current_index + 1, len(route_stops) - 1)
             gps = STATE.gps.get(bus)
-            eta = estimate_eta_minutes(DEMO_STOPS, route_stops, current_index, next_index,
-                                       gps.lat if gps else None, gps.lon if gps else None,
-                                       gps.speed_kph if gps else None, route, history=HISTORY)
-            buses.append(BusSummary(**live.model_dump(), etaMin=eta))
+            eta, arrival_at = _estimate_with_arrival(route_stops, current_index, target_index, gps, route)
+            buses.append(BusSummary(**live.model_dump(), etaMin=eta, estimatedArrivalAt=arrival_at))
+    buses.sort(key=lambda b: b.etaMin)
     return {"routeId": route_id, "buses": buses}
 
 
@@ -565,12 +592,8 @@ def bus_detail(bus_id: str):
     current_index = route_stops.index(live.currentStop) if live.currentStop in route_stops else 0
     next_index = min(current_index + 1, len(route_stops) - 1)
     gps = STATE.gps.get(bus_id)
-    eta = estimate_eta_minutes(
-        DEMO_STOPS, route_stops, current_index, next_index,
-        gps.lat if gps else None, gps.lon if gps else None,
-        gps.speed_kph if gps else None, route_id, history=HISTORY,
-    )
-    return BusSummary(**live.model_dump(), etaMin=eta)
+    eta, arrival_at = _estimate_with_arrival(route_stops, current_index, next_index, gps, route_id)
+    return BusSummary(**live.model_dump(), etaMin=eta, estimatedArrivalAt=arrival_at)
 
 
 @app.get("/v1/buses/{bus_id}/eta", response_model=ETAResponse)
@@ -588,14 +611,10 @@ def bus_eta(bus_id: str, stop_id: str = Query(...)):
     if target_index <= current_index:
         raise HTTPException(422, "ETA stop must be ahead of the current bus stop")
     gps = STATE.gps.get(bus_id)
-    eta = estimate_eta_minutes(
-        DEMO_STOPS, route_stops, current_index, target_index,
-        gps.lat if gps else None, gps.lon if gps else None,
-        gps.speed_kph if gps else None, route_id, history=HISTORY
-    )
+    eta, arrival_at = _estimate_with_arrival(route_stops, current_index, target_index, gps, route_id)
     source = "LIVE_GPS" if gps else ("HISTORICAL_DELAY" if HISTORY else "SCHEDULED")
     confidence = 0.85 if gps else (0.65 if HISTORY else 0.45)
-    return ETAResponse(busId=bus_id, stopId=stop_id, etaMin=eta, source=source, confidence=confidence)
+    return ETAResponse(busId=bus_id, stopId=stop_id, etaMin=eta, estimatedArrivalAt=arrival_at, source=source, confidence=confidence)
 
 
 @app.get("/v1/buses/{bus_id}/forecast", response_model=ForecastResponse)
@@ -660,12 +679,9 @@ def journey_search(req: JourneySearchRequest):
         if destination_index <= origin_index or origin_index < current_index:
             continue
         gps = STATE.gps.get(bus)
-        eta = estimate_eta_minutes(
-            DEMO_STOPS, route_stops, current_index, origin_index,
-            gps.lat if gps else None, gps.lon if gps else None,
-            gps.speed_kph if gps else None, route, history=HISTORY
-        )
-        summary = BusSummary(**live.model_dump(), etaMin=eta)
+        eta, arrival_at = _estimate_with_arrival(route_stops, current_index, origin_index, gps, route)
+        dest_eta, dest_arrival_at = _estimate_with_arrival(route_stops, current_index, destination_index, gps, route)
+        summary = BusSummary(**live.model_dump(), etaMin=eta, estimatedArrivalAt=arrival_at)
         boarding: Prediction | None = None
         route_predictions: list[Prediction] = []
         if HISTORY is not None:
@@ -706,7 +722,15 @@ def journey_search(req: JourneySearchRequest):
                 forStop=req.originStopId, stopsAhead=max(0, origin_index-current_index),
                 dataAge=live.dataAge, freshness=live.freshness,
             )
-        options.append(JourneyOption(bus=summary, boardingPrediction=boarding, routePredictions=route_predictions))
+        options.append(
+            JourneyOption(
+                bus=summary,
+                boardingPrediction=boarding,
+                routePredictions=route_predictions,
+                destinationEtaMin=dest_eta,
+                estimatedDestinationArrivalAt=dest_arrival_at,
+            )
+        )
 
     if req.preference == "MAX_COMFORT":
         options.sort(key=lambda o: (o.boardingPrediction.crowdPct if o.boardingPrediction else o.bus.crowdPct, o.bus.etaMin))

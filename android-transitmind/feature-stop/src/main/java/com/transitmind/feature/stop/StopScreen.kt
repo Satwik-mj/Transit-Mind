@@ -168,7 +168,7 @@ fun BusCard(b: Bus, onClick: (Bus) -> Unit) {
             )
             Surface(color = TransitColors.TealContainer, shape = RoundedCornerShape(10.dp)) {
                 Text(
-                    "ETA ${b.etaMin.toInt()} min",
+                    "ETA ${b.etaMin.toInt()} min • ${formatArrivalClock(b.estimatedArrivalAt, b.etaMin)}",
                     color = TransitColors.TealDark,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,

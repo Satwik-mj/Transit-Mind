@@ -112,6 +112,7 @@ class Prediction(BaseModel):
 class BusSummary(LiveOccupancy):
     busId: str
     etaMin: float = Field(ge=0)
+    estimatedArrivalAt: datetime | None = None
 
 class NearbyStopsResponse(BaseModel):
     stops: list[dict]
@@ -125,6 +126,7 @@ class ETAResponse(BaseModel):
     busId: str
     stopId: str
     etaMin: float = Field(ge=0)
+    estimatedArrivalAt: datetime | None = None
     source: Literal["LIVE_GPS", "HISTORICAL_DELAY", "SCHEDULED"]
     confidence: float = Field(ge=0, le=1)
 
@@ -168,6 +170,8 @@ class JourneyOption(BaseModel):
     boardingPrediction: Prediction | None = None
     routePredictions: list[Prediction] = Field(default_factory=list)
     recommendation: str | None = None
+    destinationEtaMin: float | None = Field(default=None, ge=0)
+    estimatedDestinationArrivalAt: datetime | None = None
 
 class JourneySearchResponseV2(BaseModel):
     originStopId: str

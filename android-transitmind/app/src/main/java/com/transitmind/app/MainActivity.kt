@@ -26,6 +26,7 @@ import androidx.navigation.compose.*
 import com.transitmind.core.di.CoreFactory
 import com.transitmind.core.model.Bus
 import com.transitmind.core.model.Stop
+import com.transitmind.core.model.formatArrivalClock
 import com.transitmind.core.model.stopLabel
 import com.transitmind.core.network.BackendEndpointStore
 import com.transitmind.core.network.MdnsDiscoveryManager
@@ -241,7 +242,7 @@ private fun TransitMindApp(
                 Text("At ${stopLabel(liveBus.currentStop, names)}", fontWeight = FontWeight.SemiBold)
                 OccupancyBar(liveBus.occupancy, liveBus.capacity, liveBus.crowdLevel)
                 Text("Now: ${liveBus.occupancy}/${liveBus.capacity} (${liveBus.crowdPct.toInt()}% full)")
-                Text("ETA: ${liveBus.etaMin.toInt()} min • Confidence ${(liveBus.confidence * 100).toInt()}% (${liveBus.freshness})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("ETA: ${liveBus.etaMin.toInt()} min (${formatArrivalClock(liveBus.estimatedArrivalAt, liveBus.etaMin)}) • Confidence ${(liveBus.confidence * 100).toInt()}% (${liveBus.freshness})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (predictions.isNotEmpty()) {
                     HorizontalDivider(color = TransitColors.CardBorder)
                     Text("Forecast at upcoming stops", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)

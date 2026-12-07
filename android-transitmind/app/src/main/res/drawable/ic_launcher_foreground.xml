@@ -1,0 +1,46 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Live signal waves above the bus -->
+    <path
+        android:pathData="M39,30 C46,24 62,24 69,30"
+        android:strokeWidth="3.2"
+        android:strokeColor="#5EEAD4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M45,35.5 C50,31.5 58,31.5 63,35.5"
+        android:strokeWidth="3.2"
+        android:strokeColor="#99F6E4"
+        android:strokeLineCap="round" />
+
+    <!-- Bus body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,40 C34,36.7 36.7,34 40,34 L68,34 C71.3,34 74,36.7 74,40 L74,71 C74,73.2 72.2,75 70,75 L68,75 L68,79 C68,80.7 66.7,82 65,82 L63,82 C61.3,82 60,80.7 60,79 L60,75 L48,75 L48,79 C48,80.7 46.7,82 45,82 L43,82 C41.3,82 40,80.7 40,79 L40,75 L38,75 C35.8,75 34,73.2 34,71 Z" />
+
+    <!-- Windshield -->
+    <path
+        android:fillColor="#0B2942"
+        android:pathData="M39,43 C39,41.3 40.3,40 42,40 L66,40 C67.7,40 69,41.3 69,43 L69,56 C69,57.1 68.1,58 67,58 L41,58 C39.9,58 39,57.1 39,56 Z" />
+
+    <!-- Route LED strip inside windshield -->
+    <path
+        android:fillColor="#5EEAD4"
+        android:pathData="M45,42.5 L63,42.5 C63.8,42.5 64.5,43.2 64.5,44 C64.5,44.8 63.8,45.5 63,45.5 L45,45.5 C44.2,45.5 43.5,44.8 43.5,44 C43.5,43.2 44.2,42.5 45,42.5 Z" />
+
+    <!-- Left & right headlights -->
+    <path
+        android:fillColor="#086E7D"
+        android:pathData="M41.5,66 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <path
+        android:fillColor="#086E7D"
+        android:pathData="M66.5,66 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+
+    <!-- Front grille accent -->
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M48,65 L60,65 C60.8,65 61.5,65.7 61.5,66.5 C61.5,67.3 60.8,68 60,68 L48,68 C47.2,68 46.5,67.3 46.5,66.5 C46.5,65.7 47.2,65 48,65 Z" />
+</vector>

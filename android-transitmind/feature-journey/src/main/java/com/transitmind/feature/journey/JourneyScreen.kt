@@ -148,8 +148,15 @@ private fun JourneyOptionCard(o: JourneyOption, names: Map<String, String>, onCl
             Text(it, style = MaterialTheme.typography.bodySmall, color = TransitColors.TealPrimary, fontWeight = FontWeight.Medium)
         }
         Text(
-            "ETA ${o.bus.etaMin.toInt()} min • ${p?.crowdPct?.toInt() ?: o.bus.crowdPct.toInt()}% full at ${p?.forStop?.let { stopLabel(it, names) } ?: "boarding stop"}",
+            "Board ${formatArrivalClock(o.bus.estimatedArrivalAt, o.bus.etaMin)} (${o.bus.etaMin.toInt()} min)" +
+                (o.destinationEtaMin?.let { " → Drop ${formatArrivalClock(o.estimatedDestinationArrivalAt, it)} (${it.toInt()} min)" } ?: ""),
             style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = TransitColors.TealPrimary,
+        )
+        Text(
+            "${p?.crowdPct?.toInt() ?: o.bus.crowdPct.toInt()}% full at ${p?.forStop?.let { stopLabel(it, names) } ?: "boarding stop"}",
+            style = MaterialTheme.typography.bodySmall,
         )
         Text(
             "Confidence ${((p?.confidence ?: o.bus.confidence) * 100).toInt()}% • ${o.bus.freshness}",

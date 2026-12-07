@@ -190,7 +190,21 @@ class Simulator:
             await self.emit(vehicle, stop_id, boardings, alightings, vehicle.stop_index + 1, tickets)
             await self.emit_gps(vehicle)
             vehicle.dwell_remaining = self.scenario.dwell_seconds
-            vehicle.stop_index += 1
+            next_stop_index = vehicle.stop_index + 1
+            if (
+                self.faults.config.bunching_rate == 0
+                and next_stop_index < len(route.stop_ids)
+                and any(
+                    other.vehicle_id != vehicle.vehicle_id
+                    and other.active
+                    and other.route_id == vehicle.route_id
+                    and other.direction == vehicle.direction
+                    and other.stop_index == next_stop_index
+                    for other in self.scenario.vehicles
+                )
+            ):
+                continue
+            vehicle.stop_index = next_stop_index
             if vehicle.stop_index >= len(route.stop_ids):
                 await self.emit_lifecycle(vehicle, "ENDED")
                 vehicle.direction *= -1

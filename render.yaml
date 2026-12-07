@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: transitmind-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /v1/health
+    envVars:
+      - key: ENVIRONMENT
+        value: development
+      - key: MDNS_ENABLED
+        value: "false"
+      - key: ALLOW_OVER_CAPACITY
+        value: "true"
+      - key: HIGH_ALERT_RATIO
+        value: "0.90"
+      - key: ADMIN_USERNAME
+        value: TransitMindAdmin
+      - key: ADMIN_PASSWORD
+        sync: false
