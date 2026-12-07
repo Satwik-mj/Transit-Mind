@@ -248,3 +248,44 @@ class ETMTicketReceipt(BaseModel):
     occupancy: int
     capacity: int
     issuedAt: datetime
+
+
+class AdminLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class AdminLoginResponse(BaseModel):
+    authenticated: bool
+    token: str
+    username: str
+
+
+class AdminBusPositionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stop_id: str = Field(min_length=1, max_length=64)
+    direction: Literal[-1, 1] | None = None
+    stop_mode: Literal["AUTO", "MANUAL"] | None = None
+    reset_occupancy: bool = False
+
+
+class AdminBusOccupancyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    occupancy: int = Field(ge=0, le=500)
+
+
+class AdminResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reseed_demo: bool = True
+
+
+class AdminOverviewResponse(BaseModel):
+    activeBuses: int
+    totalBuses: int
+    totalOccupancy: int
+    totalCapacity: int
+    highCrowdCount: int
+    alertsCount: int
+    rejectedCount: int
+    buses: list[ETMContextBus]

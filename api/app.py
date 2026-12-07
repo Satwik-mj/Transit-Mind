@@ -6,6 +6,7 @@ import hmac
 import json
 import math
 import os
+import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone, timedelta
 from typing import Any
@@ -77,6 +78,7 @@ ALERT_HISTORY: list[AlertEvent] = []
 HISTORY: HistoryStore | None = None
 ETM_LOCK = threading.RLock()
 ETM_STOP_MODES: dict[str, str] = {}
+ADMIN_TOKENS: set[str] = set()
 
 _DEMO_STOP_ROWS = [
     ("Maidan",22.5577,88.3450),("Esplanade",22.5646,88.3514),("Park Street",22.5528,88.3526),("Rabindra Sadan",22.5448,88.3469),("Netaji Bhavan",22.5377,88.3427),("Jatin Das Park",22.5245,88.3432),("Kalighat",22.5187,88.3426),("Tollygunge",22.4982,88.3500),
@@ -94,6 +96,11 @@ def auth(x_api_key: str | None = Header(default=None)):
         return
     if not settings.api_key or not x_api_key or not hmac.compare_digest(x_api_key, settings.api_key):
         raise HTTPException(401, "bad or missing X-API-Key")
+
+
+def admin_auth(x_admin_token: str | None = Header(default=None)):
+    if not x_admin_token or x_admin_token not in ADMIN_TOKENS:
+        raise HTTPException(401, "admin authentication required")
 
 
 def reject(event_id: str | None, vehicle_id: str | None, reason: str):
@@ -299,7 +306,7 @@ def issue_etm_ticket(req: ETMTicketPurchaseRequest):
         if to_index <= from_index:
             raise HTTPException(422, "destination_not_ahead_of_origin")
         tracker = STATE.tracker_for(req.vehicle_id)
-        if tracker.occupancy + req.passengers > tracker.vehicle.maximum_capacity:
+        if not settings.allow_over_capacity and tracker.occupancy + req.passengers > tracker.vehicle.maximum_capacity:
             raise HTTPException(409, "bus_capacity_exceeded")
         ticket_id = uuid.uuid4().hex
         fare_per_hop = 5.0
@@ -327,6 +334,7 @@ def issue_etm_ticket(req: ETMTicketPurchaseRequest):
             "occupancy":reading.occupancy, "capacity":tracker.vehicle.maximum_capacity, "crowdPct":pct,
             "crowdLevel":level.value, "timestamp":now.isoformat(), "alightingSource":reading.alighting_source,
             "alightingConfidence":reading.alighting_confidence})
+        _evaluate_alerts(req.vehicle_id)
         return ETMTicketReceipt(accepted=True, ticketId=ticket_id, eventId=event.event_id, vehicleId=req.vehicle_id,
             routeId=route_id, fromStopId=latest.stop_id, fromStopName=DEMO_STOPS[latest.stop_id]["name"],
             toStopId=req.to_stop_id, toStopName=DEMO_STOPS[req.to_stop_id]["name"], passengers=req.passengers,
@@ -802,6 +810,15 @@ def _evaluate_alerts(bus_id: str):
         return
     live = _live_bus(bus_id)
     route_id = VEHICLE_ROUTES.get(bus_id)
+    if live.capacity > 0 and (live.currentOccupancy / live.capacity) > settings.high_alert_ratio:
+        _publish_alert(
+            "High crowd alert",
+            f"{bus_id} crowd is HIGH ({live.currentOccupancy}/{live.capacity}, {round(live.crowdPct)}% full).",
+            bus_id,
+            route_id,
+            live.currentStop,
+            "HIGH",
+        )
     for sub in ALERT_SUBSCRIPTIONS:
         if not sub.get("enabled", True):
             continue
@@ -837,3 +854,202 @@ async def stream():
 
     return StreamingResponse(generator(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"})
+
+
+def _seed_demo_bus(vehicle_id: str, route_id: str, direction: int, stop_id: str, trip_id: str | None = None) -> None:
+    path = ROUTES[route_id] if direction == 1 else list(reversed(ROUTES[route_id]))
+    stop_seq = path.index(stop_id) + 1
+    now = datetime.now(timezone.utc)
+    stop_info = DEMO_STOPS[stop_id]
+    event = ETMEvent(
+        event_id=str(uuid.uuid4()),
+        device_id=f"ADMIN-{vehicle_id}",
+        vehicle_id=vehicle_id,
+        route_id=route_id,
+        trip_id=trip_id or f"ADMIN-TRIP-{vehicle_id}-{uuid.uuid4().hex[:6]}",
+        stop_id=stop_id,
+        stop_seq=stop_seq,
+        direction=direction,
+        ts=now,
+        ticket_mode="OD",
+        boardings=0,
+        alightings=None,
+        tickets=[],
+        lat=stop_info["lat"],
+        lon=stop_info["lon"],
+        device_battery=100,
+        sent_at=now,
+        signature="DEV",
+    )
+    _sign_etm_event(event)
+    STATE.last_stop_seq.pop((vehicle_id, route_id), None)
+    apply_etm(STATE, event)
+    STATE.bus_directions[vehicle_id] = direction
+    gps_event = GPSIngest(
+        event_id=str(uuid.uuid4()),
+        vehicle_id=vehicle_id,
+        route_id=route_id,
+        direction=direction,
+        ts=now,
+        lat=stop_info["lat"],
+        lon=stop_info["lon"],
+        speed_kph=0.0,
+        signature="DEV",
+    )
+    STATE.gps[vehicle_id] = gps_event
+    _schedule_publish({"type": "gps", **gps_event.model_dump(mode="json")})
+
+
+@app.post("/v1/admin/login", response_model=AdminLoginResponse)
+def admin_login(req: AdminLoginRequest):
+    user_ok = hmac.compare_digest(req.username, settings.admin_username)
+    pass_ok = hmac.compare_digest(req.password, settings.admin_password)
+    if not (user_ok and pass_ok):
+        raise HTTPException(401, "Invalid admin ID or password")
+    token = secrets.token_urlsafe(32)
+    ADMIN_TOKENS.add(token)
+    return AdminLoginResponse(authenticated=True, token=token, username=settings.admin_username)
+
+
+@app.post("/v1/admin/logout", response_model=dict)
+def admin_logout(x_admin_token: str | None = Header(default=None)):
+    if x_admin_token:
+        ADMIN_TOKENS.discard(x_admin_token)
+    return {"loggedOut": True}
+
+
+@app.get("/v1/admin/overview", response_model=AdminOverviewResponse, dependencies=[Depends(admin_auth)])
+def admin_overview():
+    with ETM_LOCK:
+        buses: list[ETMContextBus] = []
+        total_occ = 0
+        total_cap = 0
+        high_crowd = 0
+        for spec in DEMO_FLEET:
+            vid = spec.vehicle_id
+            if vid in STATE.latest_etm and vid in STATE.trackers:
+                bus_ctx = _build_etm_context_bus(vid)
+                buses.append(bus_ctx)
+                total_occ += bus_ctx.occupancy
+                total_cap += bus_ctx.capacity
+                if bus_ctx.capacity > 0 and (bus_ctx.occupancy / bus_ctx.capacity) > settings.high_alert_ratio:
+                    high_crowd += 1
+            else:
+                path = ROUTES[spec.route_id] if spec.direction == 1 else list(reversed(ROUTES[spec.route_id]))
+                start_stop = path[min(spec.start_index, len(path) - 1)]
+                stops = [{"stopId": sid, "name": DEMO_STOPS[sid]["name"], "sequence": i + 1} for i, sid in enumerate(path)]
+                buses.append(
+                    ETMContextBus(
+                        vehicleId=vid,
+                        routeId=spec.route_id,
+                        routeName=ROUTE_NAMES[spec.route_id],
+                        direction=spec.direction,
+                        currentStopId=start_stop,
+                        currentStopName=DEMO_STOPS[start_stop]["name"],
+                        stopSeq=path.index(start_stop) + 1,
+                        tripId="UNSTARTED",
+                        occupancy=0,
+                        capacity=spec.capacity,
+                        stopMode=ETM_STOP_MODES.get(vid, "AUTO"),
+                        stops=stops,
+                    )
+                )
+                total_cap += spec.capacity
+        active_count = sum(1 for spec in DEMO_FLEET if spec.vehicle_id in STATE.latest_etm)
+        return AdminOverviewResponse(
+            activeBuses=active_count,
+            totalBuses=len(DEMO_FLEET),
+            totalOccupancy=total_occ,
+            totalCapacity=total_cap,
+            highCrowdCount=high_crowd,
+            alertsCount=len(ALERT_HISTORY),
+            rejectedCount=len(STATE.rejected),
+            buses=buses,
+        )
+
+
+@app.post("/v1/admin/buses/{vehicle_id}/position", response_model=ETMContextBus, dependencies=[Depends(admin_auth)])
+def admin_set_bus_position(vehicle_id: str, req: AdminBusPositionRequest):
+    route_id = VEHICLE_ROUTES.get(vehicle_id)
+    if not route_id:
+        raise HTTPException(404, "unknown vehicle")
+    with ETM_LOCK:
+        latest = STATE.latest_etm.get(vehicle_id)
+        direction = req.direction if req.direction is not None else (latest.direction if latest else next(b.direction for b in DEMO_FLEET if b.vehicle_id == vehicle_id))
+        path = ROUTES[route_id] if direction == 1 else list(reversed(ROUTES[route_id]))
+        if req.stop_id not in path:
+            raise HTTPException(422, "selected stop is not on this bus route")
+        if req.stop_mode is not None:
+            ETM_STOP_MODES[vehicle_id] = req.stop_mode
+        if req.reset_occupancy:
+            STATE.trackers.pop(vehicle_id, None)
+            if latest:
+                STATE.od_ledger.pop((vehicle_id, latest.trip_id), None)
+                STATE.seen_od_ticket_hashes.pop((vehicle_id, latest.trip_id), None)
+        _seed_demo_bus(vehicle_id, route_id, direction, req.stop_id, latest.trip_id if latest else None)
+        return _build_etm_context_bus(vehicle_id)
+
+
+@app.post("/v1/admin/buses/{vehicle_id}/occupancy", response_model=ETMContextBus, dependencies=[Depends(admin_auth)])
+def admin_set_bus_occupancy(vehicle_id: str, req: AdminBusOccupancyRequest):
+    route_id = VEHICLE_ROUTES.get(vehicle_id)
+    if not route_id:
+        raise HTTPException(404, "unknown vehicle")
+    with ETM_LOCK:
+        if vehicle_id not in STATE.latest_etm:
+            spec = next(b for b in DEMO_FLEET if b.vehicle_id == vehicle_id)
+            path = ROUTES[route_id] if spec.direction == 1 else list(reversed(ROUTES[route_id]))
+            _seed_demo_bus(vehicle_id, route_id, spec.direction, path[min(spec.start_index, len(path) - 1)])
+        latest = STATE.latest_etm[vehicle_id]
+        tracker = STATE.tracker_for(vehicle_id)
+        tracker.occupancy = req.occupancy
+        manifest_key = (vehicle_id, latest.trip_id)
+        if req.occupancy == 0:
+            STATE.od_ledger[manifest_key] = []
+        else:
+            from domain.od_ledger import PassengerJourney
+            direction = STATE.bus_directions.get(vehicle_id, latest.direction)
+            path = ROUTES[route_id] if direction == 1 else list(reversed(ROUTES[route_id]))
+            STATE.od_ledger[manifest_key] = [
+                PassengerJourney(
+                    ticket_hash=f"admin-adjust-{uuid.uuid4().hex[:8]}",
+                    from_stop_id=latest.stop_id,
+                    to_stop_id=path[-1],
+                    passengers=req.occupancy,
+                    boarded_at=datetime.now(timezone.utc),
+                )
+            ]
+        _evaluate_alerts(vehicle_id)
+        return _build_etm_context_bus(vehicle_id)
+
+
+@app.post("/v1/admin/reset", response_model=AdminOverviewResponse, dependencies=[Depends(admin_auth)])
+def admin_reset_emulator(req: AdminResetRequest):
+    with ETM_LOCK:
+        ETM_STOP_MODES.clear()
+        STATE.trackers.clear()
+        STATE.accepted_event_ids.clear()
+        STATE.rejected.clear()
+        STATE.gps.clear()
+        STATE.bus_directions.clear()
+        STATE.lifecycle.clear()
+        STATE.last_stop_seq.clear()
+        STATE.last_event_ts.clear()
+        STATE.readings.clear()
+        STATE.od_ledger.clear()
+        STATE.seen_od_ticket_hashes.clear()
+        STATE.latest_etm.clear()
+        STATE.latest_reading.clear()
+        ALERT_HISTORY.clear()
+        if req.reseed_demo:
+            for spec in DEMO_FLEET:
+                path = ROUTES[spec.route_id] if spec.direction == 1 else list(reversed(ROUTES[spec.route_id]))
+                start_stop = path[min(spec.start_index, len(path) - 1)]
+                _seed_demo_bus(spec.vehicle_id, spec.route_id, spec.direction, start_stop)
+    return admin_overview()
+
+
+@app.post("/v1/admin/alerts/clear", response_model=dict, dependencies=[Depends(admin_auth)])
+def admin_clear_alerts():
+    ALERT_HISTORY.clear()
+    return {"cleared": True}

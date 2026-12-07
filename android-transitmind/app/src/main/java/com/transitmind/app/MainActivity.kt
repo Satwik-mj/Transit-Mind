@@ -7,12 +7,20 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.lifecycleScope
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.*
 import com.transitmind.core.di.CoreFactory
@@ -21,7 +29,9 @@ import com.transitmind.core.model.Stop
 import com.transitmind.core.model.stopLabel
 import com.transitmind.core.network.BackendEndpointStore
 import com.transitmind.core.network.MdnsDiscoveryManager
+import com.transitmind.core.network.MdnsStatus
 import com.transitmind.core.repository.TransitRepository
+import com.transitmind.core.ui.*
 import com.transitmind.feature.alerts.AlertsScreen
 import com.transitmind.feature.journey.JourneyScreen
 import com.transitmind.feature.map.MapScreen
@@ -60,7 +70,11 @@ class MainActivity: ComponentActivity() {
             }
         }
         val api = CoreFactory.api(BuildConfig.API_BASE_URL, BuildConfig.API_KEY, endpointStore)
-        setContent { TransitMindApp(repo, prefs, api, if (BuildConfig.FAKE_DATA) null else endpointStore) { mdnsDiscovery?.restart() } }
+        setContent {
+            TransitMindTheme {
+                TransitMindApp(repo, prefs, api, if (BuildConfig.FAKE_DATA) null else endpointStore) { mdnsDiscovery?.restart() }
+            }
+        }
     }
 
     override fun onStart() {
@@ -74,6 +88,7 @@ class MainActivity: ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TransitMindApp(
     repo: TransitRepository,
@@ -85,6 +100,7 @@ private fun TransitMindApp(
     val nav=rememberNavController(); var selectedBus by remember { mutableStateOf<Bus?>(null) }
     // Stop list loaded once; Journey and the bus dialog use it to show "Name (CODE)".
     var stops by remember { mutableStateOf<List<Stop>>(emptyList()) }
+    val mdnsStatus by (endpointStore?.mdnsStatus?.collectAsState() ?: remember { mutableStateOf<MdnsStatus>(MdnsStatus.Idle) })
     LaunchedEffect(Unit) {
         while (stops.isEmpty()) {
             runCatching { repo.nearby(22.54,88.35) }.onSuccess { list -> stops = list.sortedBy { it.id } }
@@ -92,12 +108,76 @@ private fun TransitMindApp(
         }
     }
     val stopNames = remember(stops) { stops.associate { it.id to it.name } }
-    Scaffold(bottomBar={ NavigationBar { listOf("map" to "Map","stop" to "Stops","journey" to "Journey","etm" to "ETM","alerts" to "Alerts","settings" to "Settings").forEach { (route,label)-> NavigationBarItem(selected=nav.currentBackStackEntryAsState().value?.destination?.route==route,onClick={nav.navigate(route)},icon={},label={Text(label)}) } } }) { padding ->
+    val navItems = listOf(
+        Triple("map", "Map", Icons.Rounded.Place),
+        Triple("stop", "Stops", Icons.Rounded.DirectionsBus),
+        Triple("journey", "Journey", Icons.Rounded.Route),
+        Triple("admin", "Admin", Icons.Rounded.AdminPanelSettings),
+        Triple("alerts", "Alerts", Icons.Rounded.Notifications),
+        Triple("settings", "Settings", Icons.Rounded.Settings),
+    )
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.DirectionsBus, contentDescription = null, tint = TransitColors.TealPrimary)
+                        Text("TransitMind", fontWeight = FontWeight.Bold)
+                    }
+                },
+                actions = {
+                    if (endpointStore != null) {
+                        val (dotColor, label) = when (mdnsStatus) {
+                            is MdnsStatus.Discovered -> TransitColors.CrowdLow to "LAN"
+                            MdnsStatus.Searching -> TransitColors.CrowdMedium to "Scanning"
+                            is MdnsStatus.Failed -> TransitColors.CrowdFull to "Offline"
+                            MdnsStatus.Idle -> TransitColors.MutedText to "Local"
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.padding(end = 12.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                                Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = TransitColors.CardBg),
+            )
+        },
+        bottomBar = {
+            val currentRoute = nav.currentBackStackEntryAsState().value?.destination?.route
+            NavigationBar(containerColor = TransitColors.CardBg, tonalElevation = 4.dp) {
+                navItems.forEach { (route, label, icon) ->
+                    NavigationBarItem(
+                        selected = currentRoute == route,
+                        onClick = {
+                            if (currentRoute != route) {
+                                nav.navigate(route) {
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        },
+                        icon = { Icon(icon, contentDescription = label) },
+                        label = { Text(label, maxLines = 1) },
+                    )
+                }
+            }
+        },
+    ) { padding ->
         NavHost(nav,startDestination="map",modifier=Modifier.padding(padding)) {
             composable("map") { MapHome(repo,onBus={selectedBus=it}) }
             composable("stop") { StopHome(repo,onBus={selectedBus=it}) }
             composable("journey") { JourneyScreen(repo,stops){selectedBus=it} }
-            composable("etm") { ETMScreen(api) }
+            composable("admin") { AdminScreen(api, endpointStore) }
             composable("alerts") { AlertsScreen(repo, prefs) }
             composable("settings") { SettingsScreen(endpointStore, onRescanMdns) }
         }
@@ -148,5 +228,32 @@ private fun TransitMindApp(
             delay(5_000)
         }
     }
-    AlertDialog(onDismissRequest=onDismiss,title={Text("${liveBus.id} • ${liveBus.crowdLabel}")},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Text("At ${stopLabel(liveBus.currentStop,names)}");Text("Now: ${liveBus.occupancy}/${liveBus.capacity} (${liveBus.crowdPct.toInt()}% full)");Text("ETA: ${liveBus.etaMin.toInt()} min");Text("Confidence: ${(liveBus.confidence*100).toInt()}% • ${liveBus.freshness}");Text("Forecast at upcoming stops");predictions.forEach{Text("+${it.stopsAhead} stop (${stopLabel(it.forStop,names)}) • ${it.crowdPct.toInt()}% • ${it.crowdLevel} • ${(it.confidence*100).toInt()}% confidence")}}},confirmButton={TextButton(onClick=onDismiss){Text("Close")}})
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(liveBus.id, fontWeight = FontWeight.Bold)
+                CrowdBadge(liveBus.crowdLevel, liveBus.crowdLabel)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("At ${stopLabel(liveBus.currentStop, names)}", fontWeight = FontWeight.SemiBold)
+                OccupancyBar(liveBus.occupancy, liveBus.capacity, liveBus.crowdLevel)
+                Text("Now: ${liveBus.occupancy}/${liveBus.capacity} (${liveBus.crowdPct.toInt()}% full)")
+                Text("ETA: ${liveBus.etaMin.toInt()} min • Confidence ${(liveBus.confidence * 100).toInt()}% (${liveBus.freshness})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (predictions.isNotEmpty()) {
+                    HorizontalDivider(color = TransitColors.CardBorder)
+                    Text("Forecast at upcoming stops", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    predictions.forEach {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("+${it.stopsAhead} ${stopLabel(it.forStop, names)}", style = MaterialTheme.typography.bodySmall)
+                            Text("${it.crowdPct.toInt()}% • ${it.crowdLevel}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }

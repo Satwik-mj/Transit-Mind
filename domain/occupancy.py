@@ -34,6 +34,7 @@ class OccupancyTracker:
     vehicle: Vehicle
     max_jump: int = 40
     occupancy: int = 0
+    allow_over_capacity: bool = False
     seen_transactions: "OrderedDict[str, OccupancyReading]" = field(default_factory=OrderedDict)
     max_seen: int = 5000
 
@@ -61,7 +62,9 @@ class OccupancyTracker:
             confidence = min(confidence, 0.5)
         new_occ = self.occupancy + boardings - alight
         if new_occ > self.vehicle.maximum_capacity:
-            raise OverCapacity(f"occupancy {new_occ} would exceed capacity {self.vehicle.maximum_capacity}")
+            if not self.allow_over_capacity:
+                raise OverCapacity(f"occupancy {new_occ} would exceed capacity {self.vehicle.maximum_capacity}")
+            anomalies.append("over_capacity")
         if abs(boardings - alight) > self.max_jump:
             anomalies.append("large_net_change")
         reading = OccupancyReading(self.vehicle.vehicle_id, stop_id, timestamp, boardings, alight,

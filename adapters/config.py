@@ -17,5 +17,9 @@ class Settings(BaseSettings):
     mdns_enabled: bool = True
     mdns_service_type: str = "_transitmind._tcp.local."
     mdns_service_name: str = "TransitMind API"
+    allow_over_capacity: bool = True
+    high_alert_ratio: float = 0.90
+    admin_username: str = "TransitMindAdmin"
+    admin_password: str = "Admin"
 
 settings = Settings()

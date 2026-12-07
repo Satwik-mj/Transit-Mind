@@ -1,17 +1,26 @@
 package com.transitmind.feature.map
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.transitmind.core.model.*
+import com.transitmind.core.ui.TransitColors
 import org.maplibre.android.MapLibre
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
@@ -29,14 +38,47 @@ fun MapScreen(stops: List<Stop>, buses: List<Bus>, userLocation: Pair<Double,Dou
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer); mapView.onDestroy() }
     }
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
-            AndroidView(factory = { mapView }, modifier=Modifier.fillMaxSize(), update={ view ->
-                view.getMapAsync { map -> if (map.style != null) drawMapContents(map, stops, buses, onBusClick) }
-            })
-            Surface(Modifier.padding(12.dp), tonalElevation=3.dp) { Text("Live buses • ${buses.size} nearby", Modifier.padding(10.dp)) }
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize(), update = { view ->
+            view.getMapAsync { map -> if (map.style != null) drawMapContents(map, stops, buses, onBusClick) }
+        })
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(14.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+            shadowElevation = 4.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(9.dp).clip(CircleShape).background(TransitColors.CrowdLow))
+                Icon(Icons.Rounded.DirectionsBus, contentDescription = null, tint = TransitColors.TealPrimary, modifier = Modifier.size(18.dp))
+                Text(
+                    "Live • ${buses.size} buses • ${stops.size} stops",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
         }
-        Text("Map data requires an internet connection. Stops are shown from the selected demo dataset; bus markers use the latest simulator GPS coordinates when available.", style=MaterialTheme.typography.bodySmall, modifier=Modifier.padding(10.dp))
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(12.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+            shadowElevation = 3.dp,
+        ) {
+            Text(
+                "Tap any bus marker for live occupancy, ETA, and upcoming stop forecasts.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
     }
 }
 

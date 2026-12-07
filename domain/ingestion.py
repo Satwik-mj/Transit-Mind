@@ -74,7 +74,10 @@ class IngestState:
         if vehicle_id not in self.trackers:
             cap = self.registry.vehicles.get(vehicle_id, 60)
             from domain.capacity import Vehicle
-            self.trackers[vehicle_id] = OccupancyTracker(Vehicle(vehicle_id, "city-standard", int(cap * .5), int(cap * .75), cap))
+            self.trackers[vehicle_id] = OccupancyTracker(
+                Vehicle(vehicle_id, "city-standard", int(cap * .5), int(cap * .75), cap),
+                allow_over_capacity=True,
+            )
         return self.trackers[vehicle_id]
 
 
@@ -148,7 +151,7 @@ def apply_etm(state: IngestState, event: ETMEvent, now: float | None = None) -> 
         if tracker.occupancy != sum(j.passengers for j in manifest):
             # This catches partial/mixed ticket feeds rather than silently drifting.
             errors.append("od_ledger_occupancy_mismatch")
-        if expected_occupancy > tracker.vehicle.maximum_capacity:
+        if expected_occupancy > tracker.vehicle.maximum_capacity and not tracker.allow_over_capacity:
             errors.append(f"occupancy {expected_occupancy} would exceed capacity {tracker.vehicle.maximum_capacity}")
         source, confidence = "OD_DESTINATION_LEDGER", 1.0
     else:

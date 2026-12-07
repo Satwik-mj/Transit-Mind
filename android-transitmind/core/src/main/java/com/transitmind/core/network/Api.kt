@@ -21,6 +21,12 @@ data class ETMStopModeRequest(val vehicle_id: String, val mode: String)
 data class ETMAdvanceStopRequest(val vehicle_id: String, val device_id: String = "ANDROID-ETM")
 data class ETMTicketPurchaseRequest(val vehicle_id: String, val to_stop_id: String, val fare_type: String, val passengers: Int, val device_id: String)
 data class ETMTicketReceipt(val accepted: Boolean, val ticketId: String, val eventId: String, val vehicleId: String, val routeId: String, val fromStopId: String, val fromStopName: String, val toStopId: String, val toStopName: String, val passengers: Int, val fareType: String, val farePerPassenger: Double, val totalFare: Double, val occupancy: Int, val capacity: Int, val issuedAt: String)
+data class AdminLoginRequest(val username: String, val password: String)
+data class AdminLoginResponse(val authenticated: Boolean, val token: String, val username: String)
+data class AdminBusPositionRequest(val stop_id: String, val direction: Int? = null, val stop_mode: String? = null, val reset_occupancy: Boolean = false)
+data class AdminBusOccupancyRequest(val occupancy: Int)
+data class AdminResetRequest(val reseed_demo: Boolean = true)
+data class AdminOverviewResponse(val activeBuses: Int, val totalBuses: Int, val totalOccupancy: Int, val totalCapacity: Int, val highCrowdCount: Int, val alertsCount: Int, val rejectedCount: Int, val buses: List<ETMBusContext>)
 
 interface TransitMindApi {
     @GET("v1/stops/nearby") suspend fun nearby(@Query("lat") lat: Double, @Query("lon") lon: Double, @Query("radius_m") radiusM: Int = 20000): NearbyResponse
@@ -38,6 +44,13 @@ interface TransitMindApi {
     @POST("v1/etm/stop-mode") suspend fun setStopMode(@Body request: ETMStopModeRequest): Map<String, Any>
     @POST("v1/etm/advance-stop") suspend fun advanceStop(@Body request: ETMAdvanceStopRequest): ETMBusContext
     @POST("v1/etm/tickets") suspend fun issueTicket(@Body request: ETMTicketPurchaseRequest): ETMTicketReceipt
+    @POST("v1/admin/login") suspend fun adminLogin(@Body request: AdminLoginRequest): AdminLoginResponse
+    @POST("v1/admin/logout") suspend fun adminLogout(@Header("X-Admin-Token") token: String): Map<String, Any>
+    @GET("v1/admin/overview") suspend fun adminOverview(@Header("X-Admin-Token") token: String): AdminOverviewResponse
+    @POST("v1/admin/buses/{vehicleId}/position") suspend fun adminSetBusPosition(@Header("X-Admin-Token") token: String, @Path("vehicleId") vehicleId: String, @Body request: AdminBusPositionRequest): ETMBusContext
+    @POST("v1/admin/buses/{vehicleId}/occupancy") suspend fun adminSetBusOccupancy(@Header("X-Admin-Token") token: String, @Path("vehicleId") vehicleId: String, @Body request: AdminBusOccupancyRequest): ETMBusContext
+    @POST("v1/admin/reset") suspend fun adminReset(@Header("X-Admin-Token") token: String, @Body request: AdminResetRequest = AdminResetRequest(true)): AdminOverviewResponse
+    @POST("v1/admin/alerts/clear") suspend fun adminClearAlerts(@Header("X-Admin-Token") token: String): Map<String, Any>
 }
 
 data class EtaResponse(val busId: String, val stopId: String, val etaMin: Double, val source: String, val confidence: Double)
