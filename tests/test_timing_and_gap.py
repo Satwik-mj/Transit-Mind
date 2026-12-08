@@ -21,6 +21,7 @@ class _NoopTransport(Transport):
 def test_route_buses_and_journey_include_estimated_arrival_times():
     STATE.latest_etm.clear()
     STATE.trackers.clear()
+    STATE.gps.clear()
     STATE.od_ledger.clear()
     STATE.last_stop_seq.clear()
     STATE.bus_directions.clear()

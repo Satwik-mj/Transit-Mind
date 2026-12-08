@@ -21,5 +21,6 @@ class Settings(BaseSettings):
     high_alert_ratio: float = 0.90
     admin_username: str = "TransitMindAdmin"
     admin_password: str = "Admin"
+    auto_seed_demo: bool = False
 
 settings = Settings()

@@ -9,6 +9,8 @@ services:
         value: development
       - key: MDNS_ENABLED
         value: "false"
+      - key: AUTO_SEED_DEMO
+        value: "true"
       - key: ALLOW_OVER_CAPACITY
         value: "true"
       - key: HIGH_ALERT_RATIO

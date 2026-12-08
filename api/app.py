@@ -49,6 +49,12 @@ def startup():
 async def lifespan(_app: FastAPI):
     global MDNS_ADVERTISER
     startup()
+    if settings.auto_seed_demo and not STATE.latest_etm:
+        with ETM_LOCK:
+            for spec in DEMO_FLEET:
+                path = ROUTES[spec.route_id] if spec.direction == 1 else list(reversed(ROUTES[spec.route_id]))
+                start_stop = path[min(spec.start_index, len(path) - 1)]
+                _seed_demo_bus(spec.vehicle_id, spec.route_id, spec.direction, start_stop)
     if settings.mdns_enabled:
         port = int(os.getenv("PORT", str(settings.api_port)))
         MDNS_ADVERTISER = MdnsAdvertiser(
