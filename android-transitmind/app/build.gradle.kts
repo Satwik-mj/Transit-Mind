@@ -11,7 +11,7 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "com.transitmind.app"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "1.0"
-        val apiBase = (project.findProperty("TRANSIT_API_URL") as String?) ?: "http://10.0.2.2:8000"
+        val apiBase = (project.findProperty("TRANSIT_API_URL") as String?) ?: "https://transitmind-api.onrender.com"
         val apiKey = (project.findProperty("TRANSIT_API_KEY") as String?) ?: ""
         buildConfigField("String", "API_BASE_URL", "\"$apiBase\"")
         buildConfigField("String", "API_KEY", "\"$apiKey\"")
