@@ -14,7 +14,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.transitmind.core.model.*
 import com.transitmind.core.repository.TransitRepository
 import com.transitmind.core.ui.*
@@ -91,6 +93,10 @@ fun StopScreen(repo: TransitRepository, stop: Stop, onBus: (Bus) -> Unit) {
 @Composable
 private fun TypicalChart(points: List<TypicalCrowdPoint>) {
     val peak = points.maxByOrNull { it.crowdPct ?: 0.0 }
+    val displayPoints = remember(points) {
+        val nonNull = points.filter { it.crowdPct != null }
+        if (nonNull.isNotEmpty()) nonNull else points.take(18)
+    }
     TransitCard {
         Row(
             Modifier.fillMaxWidth(),
@@ -102,36 +108,81 @@ private fun TypicalChart(points: List<TypicalCrowdPoint>) {
                 Text("Typical hourly crowd", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
             Text(
-                "Peak ${peak?.hour ?: 0}:00 (${peak?.crowdPct?.toInt() ?: 0}%)",
+                "Peak ${formatHourFull(peak?.hour ?: 0)} (${peak?.crowdPct?.toInt() ?: 0}%)",
                 style = MaterialTheme.typography.labelMedium,
                 color = TransitColors.TealPrimary,
                 fontWeight = FontWeight.SemiBold,
             )
         }
-        if (points.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().height(54.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                points.take(18).forEach { pt ->
-                    val pct = ((pt.crowdPct ?: 0.0) / 100.0).toFloat().coerceIn(0.08f, 1f)
-                    val barColor = when {
-                        (pt.crowdPct ?: 0.0) >= 85 -> TransitColors.CrowdHigh
-                        (pt.crowdPct ?: 0.0) >= 60 -> TransitColors.CrowdMedium
-                        else -> TransitColors.TealPrimary
+        if (displayPoints.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(54.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    displayPoints.forEach { pt ->
+                        val pct = ((pt.crowdPct ?: 0.0) / 100.0).toFloat().coerceIn(0.08f, 1f)
+                        val barColor = when {
+                            (pt.crowdPct ?: 0.0) >= 85 -> TransitColors.CrowdHigh
+                            (pt.crowdPct ?: 0.0) >= 60 -> TransitColors.CrowdMedium
+                            else -> TransitColors.TealPrimary
+                        }
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight(pct)
+                                .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                .background(barColor.copy(alpha = 0.85f)),
+                        )
                     }
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight(pct)
-                            .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                            .background(barColor.copy(alpha = 0.85f)),
-                    )
+                }
+                val step = when {
+                    displayPoints.size <= 8 -> 1
+                    displayPoints.size <= 14 -> 2
+                    else -> 3
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    displayPoints.forEachIndexed { idx, pt ->
+                        val showLabel = idx == 0 || idx == displayPoints.lastIndex || idx % step == 0
+                        Text(
+                            text = if (showLabel) formatHourShort(pt.hour) else "",
+                            modifier = Modifier.weight(1f),
+                            textAlign = TextAlign.Center,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+private fun formatHourShort(hour: Int): String {
+    val h = ((hour % 24) + 24) % 24
+    return when {
+        h == 0 -> "12a"
+        h < 12 -> "${h}a"
+        h == 12 -> "12p"
+        else -> "${h - 12}p"
+    }
+}
+
+private fun formatHourFull(hour: Int): String {
+    val h = ((hour % 24) + 24) % 24
+    val period = if (h < 12) "AM" else "PM"
+    val h12 = when {
+        h == 0 -> 12
+        h > 12 -> h - 12
+        else -> h
+    }
+    return "$h12:00 $period"
 }
 
 @Composable
